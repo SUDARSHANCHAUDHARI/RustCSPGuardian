@@ -56,7 +56,10 @@ fn render_report(r: &ScanReport) -> String {
     };
 
     let redirect_row = if let Some(final_url) = &r.final_url {
-        format!(r#"<tr><td>Redirected to</td><td>{}</td></tr>"#, final_url)
+        format!(
+            r#"<tr><td>Redirected to</td><td>{}</td></tr>"#,
+            esc(final_url)
+        )
     } else {
         String::new()
     };
@@ -114,8 +117,8 @@ fn render_report(r: &ScanReport) -> String {
   <div class="suggestion">💡 {suggestion}</div>
 </div>
 "#,
-        url = r.url,
-        scanned_at = r.scanned_at,
+        url = esc(&r.url),
+        scanned_at = esc(&r.scanned_at),
         embed_badge = embed_badge,
         redirect_row_section = if redirect_row.is_empty() {
             String::new()
@@ -125,32 +128,32 @@ fn render_report(r: &ScanReport) -> String {
                 redirect_row
             )
         },
-        csp_fa = r
+        csp_fa = esc(r
             .frame_policy
             .csp_frame_ancestors
             .as_deref()
-            .unwrap_or("missing"),
-        xfo = r
+            .unwrap_or("missing")),
+        xfo = esc(r
             .frame_policy
             .x_frame_options
             .as_deref()
-            .unwrap_or("missing"),
+            .unwrap_or("missing")),
         hsts = present(r.security_headers.hsts),
         csp = option_present(r.security_headers.csp.as_deref()),
         rp = option_present(r.security_headers.referrer_policy.as_deref()),
         pp = option_present(r.security_headers.permissions_policy.as_deref()),
-        cors_origin = r
+        cors_origin = esc(r
             .security_headers
             .cors
             .allow_origin
             .as_deref()
-            .unwrap_or("not set"),
-        cors_methods = r
+            .unwrap_or("not set")),
+        cors_methods = esc(r
             .security_headers
             .cors
             .allow_methods
             .as_deref()
-            .unwrap_or("not set"),
+            .unwrap_or("not set")),
         mixed = if r.security_headers.mixed_content_risk {
             "⚠ Yes"
         } else {
@@ -159,8 +162,24 @@ fn render_report(r: &ScanReport) -> String {
         risk_color = risk_color,
         risk_bg = risk_bg,
         risk = r.risk,
-        suggestion = r.suggestion,
+        suggestion = esc(&r.suggestion),
     )
+}
+
+// Header values, URLs and suggestions come from the scanned site (or a history file), so escape them.
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn badge(label: &str, color: &str) -> String {
@@ -223,13 +242,61 @@ fn page(summary: &str, body: &str) -> String {
 </head>
 <body>
   <h1>🛡 CSP Guardian Report</h1>
-  <p class="meta">Generated {date} · cspguard v0.2.0</p>
+  <p class="meta">Generated {date} · cspguard v{version}</p>
   {summary}
   {body}
 </body>
 </html>"#,
         date = date,
+        version = env!("CARGO_PKG_VERSION"),
         summary = summary,
         body = body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cspguard::report::{CorsPolicy, FramePolicy, SecurityHeaders};
+
+    #[test]
+    fn esc_escapes_html_metacharacters() {
+        assert_eq!(
+            esc(r#"<a href="x">'&'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+        );
+    }
+
+    #[test]
+    fn render_report_escapes_site_controlled_values() {
+        let evil = "<script>alert(1)</script>";
+        let r = ScanReport {
+            url: evil.to_string(),
+            final_url: Some(evil.to_string()),
+            scanned_at: evil.to_string(),
+            frame_policy: FramePolicy {
+                csp_frame_ancestors: Some(evil.to_string()),
+                x_frame_options: Some(evil.to_string()),
+                result: EmbedResult::Blocked,
+            },
+            security_headers: SecurityHeaders {
+                hsts: false,
+                csp: None,
+                referrer_policy: None,
+                permissions_policy: None,
+                cors: CorsPolicy {
+                    allow_origin: Some(evil.to_string()),
+                    allow_methods: Some(evil.to_string()),
+                    is_wildcard: false,
+                },
+                mixed_content_risk: false,
+            },
+            risk: RiskLevel::High,
+            suggestion: evil.to_string(),
+            remediation_hints: vec![],
+        };
+        let html = render_report(&r);
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;"));
+    }
 }

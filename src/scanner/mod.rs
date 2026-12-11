@@ -5,7 +5,7 @@ use anyhow::Result;
 
 pub async fn check_url(url: &str) -> Result<ScanReport> {
     let client = reqwest::Client::builder()
-        .user_agent("cspguard/0.1.0")
+        .user_agent(concat!("cspguard/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()?;
